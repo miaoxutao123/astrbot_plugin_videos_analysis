@@ -679,6 +679,33 @@ class hybird_videos_analysis(Star):
         async for response in handle_comprehend_video_command(self, event):
             yield response
 
+    @filter.command("研究", alias={"va_research", "视频研究"})
+    async def research_command(self, event):
+        """视频研究：/研究 <问题>（自动找视频→看→总结→交叉验证）；/研究 追问 <问题>；/研究 来源"""
+        from .tools.research_tool import video_research
+
+        text = event.message_str.strip()
+        text = text.split(maxsplit=1)[1].strip() if len(text.split(maxsplit=1)) > 1 else ""
+        action = "research"
+        for word, act in (("追问", "ask"), ("来源", "sources")):
+            if text.startswith(word):
+                action, text = act, text[len(word):].strip()
+        if action != "sources" and not text:
+            yield event.plain_result("用法：/研究 <你想了解的问题>\n追问：/研究 追问 <问题>　查看来源：/研究 来源")
+            return
+        if action == "research":
+            yield event.plain_result(f"🔎 开始研究「{text[:40]}」：搜索视频 → 看视频 → 提炼要点 → 交叉验证，请稍等…")
+        res = await video_research(self, event, action, text)
+        if res.get("report") or res.get("answer"):
+            yield event.plain_result(res.get("report") or res["answer"])
+        elif res.get("videos") and action == "sources":
+            lines = [f"研究问题：{res['question']}"] + [f"V{v['v']} 《{v['title']}》 {v['url']}\n   {v['gist']}" for v in res["videos"]]
+            yield event.plain_result("\n".join(lines))
+        elif res.get("message"):
+            yield event.plain_result(res["message"].split("请告诉用户")[0])
+        else:
+            yield event.plain_result(f"没能完成：{res.get('error', '未知错误')}")
+
     # ==================== LLM Agent 工具 ====================
 
     # 工具描述保持静态且简短：不写入账号名/配置值等动态内容（保证提示词缓存稳定），
@@ -706,6 +733,22 @@ class hybird_videos_analysis(Star):
         """
         from .tools import ops_tools
         return await self._run_tool(ops_tools.video_browse, event, action, query, question, platform)
+
+    @filter.llm_tool(name="video_research")
+    async def llm_video_research(self, event, action: str, question: str = "", videos: str = "", platform: str = "",
+                                 depth: str = "", verify: str = ""):
+        """视频研究助手：用户想“了解/学习/研究/搞懂”某个知识或话题时用。自动搜索相关视频、看多个视频（字幕/语音转写）、提炼要点，并用搜索 MCP 交叉验证关键事实，输出带 [V1 03:12] 出处的总结。research=就新问题研究；ask=追问本会话研究过的视频（如“第2个视频里XX怎么做”）；sources=列出研究过的视频。只想看单个视频讲了什么用 video_browse watch。
+
+        Args:
+            action(string): research / ask / sources
+            question(string): 用户的问题（原话即可）
+            videos(string): 可选，指定要研究的视频：链接/BV号/列表序号，多个用空格分隔；不填则自动搜索
+            platform(string): 可选，research 时搜哪个平台：bilibili（默认）/ douyin / all
+            depth(string): 可选，fast=只用字幕/转写（最快）；deep=抽帧看画面（慢，适合演示类）；默认自动
+            verify(string): 可选，是否上网交叉验证：on / off；research 默认开，ask 默认关
+        """
+        from .tools import research_tool
+        return await self._run_tool(research_tool.video_research, event, action, question, videos, platform, depth, verify)
 
     @filter.llm_tool(name="video_download")
     async def llm_video_download(self, event, video: str):

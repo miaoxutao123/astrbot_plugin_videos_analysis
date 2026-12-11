@@ -340,6 +340,60 @@
         "default": 21,
         "hint": "21=日常（生活区）；常用：17=单机游戏 138=搞笑 201=科学科普 95=数码。投稿时可用 tid=xx 单独指定"
     },
+    "research_max_videos": {
+        "description": "视频研究：每次看几个视频",
+        "type": "int",
+        "default": 3,
+        "hint": "1~6。越多越全面，但越慢、越费 token"
+    },
+    "research_verify_default": {
+        "description": "视频研究：默认上网交叉验证",
+        "type": "bool",
+        "default": true,
+        "hint": "用 AstrBot 里接入的搜索 MCP（Tavily/Brave/博查/秘塔等）核查视频里的客观说法；没接入搜索 MCP 时自动跳过"
+    },
+    "research_verify_max": {
+        "description": "视频研究：每次最多核查几条说法",
+        "type": "int",
+        "default": 5,
+        "hint": "0~10，0 为不核查。每条一次搜索"
+    },
+    "research_search_tools": {
+        "description": "视频研究：指定搜索 MCP 工具",
+        "type": "string",
+        "default": "",
+        "hint": "留空自动识别名字/描述里带 search 的 MCP 工具；也可填工具名或 MCP 服务器名，逗号分隔"
+    },
+    "research_search_results": {
+        "description": "视频研究：每次搜索取几条网页",
+        "type": "int",
+        "default": 4,
+        "hint": "1~8"
+    },
+    "research_provider_id": {
+        "description": "视频研究：提炼用的模型",
+        "type": "string",
+        "default": "",
+        "hint": "AstrBot 里的模型提供商 ID，可以填一个便宜快速的模型；留空用当前对话模型"
+    },
+    "research_excerpt_chars": {
+        "description": "视频研究：每个视频送给模型的转写字数",
+        "type": "int",
+        "default": 3000,
+        "hint": "只挑与问题最相关的片段，800~8000"
+    },
+    "research_concurrency": {
+        "description": "视频研究：同时看几个视频",
+        "type": "int",
+        "default": 2,
+        "hint": "1~4，机器弱就调小"
+    },
+    "research_sync_seconds": {
+        "description": "视频研究：超过多少秒转后台",
+        "type": "int",
+        "default": 90,
+        "hint": "要小于 AstrBot 的工具超时（默认 120 秒）；转后台后完成会把报告推到聊天里"
+    },
     "debug_webui_enabled": {
         "description": "调试管理面板（WebUI 插件页）",
         "type": "bool",

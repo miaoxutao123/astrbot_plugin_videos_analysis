@@ -479,7 +479,7 @@ async def summarize(plugin, event, meta: dict, segs: list[dict], frames: list[di
 
 
 async def browse(plugin, event, video_path: str, meta: dict, platform: str = "", work_id: str = "", user_prompt: str | None = None) -> dict:
-    """完整浏览流程。返回 {summary, method, frame_method, transcript_source, transcript, frames, seconds}，临时文件全部清理。"""
+    """完整浏览流程。返回 {summary, method, frame_method, transcript_source, transcript, segments, seconds}，临时文件全部清理。"""
     start = time.monotonic()
     _sweep_stale_tmp()
     tmp = os.path.join(TMP_ROOT, uuid.uuid4().hex[:10])
@@ -494,7 +494,7 @@ async def browse(plugin, event, video_path: str, meta: dict, platform: str = "",
         return {
             "summary": summary, "method": method, "frame_method": frame_method,
             "frame_times": [_fmt_t(f["t"]) for f in frames],
-            "transcript_source": source, "transcript": _plain_text(segs),
+            "transcript_source": source, "transcript": _plain_text(segs), "segments": segs,
             "transcript_len": len(_plain_text(segs)), "seconds": round(time.monotonic() - start, 1),
         }
     finally:

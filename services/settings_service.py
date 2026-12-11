@@ -24,6 +24,14 @@ CATALOG: dict[str, tuple[str, str, str, bool]] = {
     "browse_max_minutes": ("看视频最长(分钟)", "int", "更长的视频只看开头", False),
     "browse_sync_max_minutes": ("超过几分钟转后台看", "int", "长视频后台看完再推送总结", False),
     "browse_report_history": ("浏览记入观看历史", "bool", "管理员让机器人看B站视频时写入账号观看记录", False),
+    # 视频研究（搜视频 → 看 → 总结 → 搜索 MCP 交叉验证）
+    "research_max_videos": ("研究时看几个视频", "int", "视频研究每次看几个视频，1~6，越多越全面越慢", False),
+    "research_verify_default": ("研究时上网交叉验证", "bool", "用搜索 MCP 核查视频里的客观说法", False),
+    "research_verify_max": ("研究最多核查几条", "int", "交叉验证/核查/事实核验的条数，0 为不核查", False),
+    "research_search_tools": ("研究用的搜索工具", "str", "搜索 MCP 工具名或服务器名，留空自动识别", False),
+    "research_provider_id": ("研究提炼用的模型", "str", "模型提供商 ID，可填便宜快速的模型，留空用当前对话模型", False),
+    "research_excerpt_chars": ("研究每个视频送模型的字数", "int", "转写节选字数，800~8000", False),
+    "research_sync_seconds": ("研究超过几秒转后台", "int", "后台完成后把报告推到聊天里", False),
     # B站
     "bili_quality": ("B站下载清晰度", "int", "画质/分辨率：16=360P 32=480P 64=720P 80=1080P", False),
     "bili_use_login": ("B站用登录态下载", "bool", "登录后可下高清", False),
@@ -168,6 +176,12 @@ async def checklist(plugin, event) -> list[tuple[bool, str, str]]:
         pass
     asr = bool(cfg.get("browse_asr_api_base") and cfg.get("browse_asr_api_key"))
     add(asr, "语音转写", "已配置" if asr else "未配置：看视频只能靠B站字幕和画面。可以私聊说“用硅基流动的免费语音转写，密钥是 sk-xxx”")
+    # 视频研究的交叉验证
+    from . import mcp_search
+
+    engines = mcp_search.describe(plugin)
+    add(bool(engines), "搜索 MCP（研究交叉验证）", f"可用：{'、'.join(engines[:3])}" if engines else
+        "未接入：视频研究不会上网核查。在 AstrBot WebUI → MCP 里接入任一搜索服务（Tavily / Brave / 博查 / 秘塔 / SearXNG 等）")
     # 运维
     adm = plugin.admins
     if adm.configured:

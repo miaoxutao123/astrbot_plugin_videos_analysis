@@ -29,6 +29,14 @@ AstrBot 插件：抖音/B站链接解析、下载与 AI 看视频，以及两个
   - 图片内容：多图片批量 AI 分析
 - **个性化回应**：结合人格设定提供自然回复
 
+### 📚 视频研究助手（自然语言驱动 + 搜索 MCP 交叉验证）
+- 一句话提问（“帮我通过视频研究一下量子计算的原理”或 `/研究 量子计算原理`）→ 自动搜索 B站/抖音 → 挑出最有干货的几个视频 →
+  字幕/语音转写（必要时抽帧看画面）→ 按问题检索相关片段 → 提炼带时间戳的知识点
+- **交叉验证**：多个视频说法一致会标出；客观事实用 AstrBot 已接入的任意**搜索 MCP**（Tavily / Brave / 博查 / 秘塔 / SearXNG …）核查，
+  标记 ✅支持 ⚠️说法不一 ❌矛盾，附参考网页
+- **探索理解**：研究过的视频进入知识库，可继续追问“第 2 个视频里那一步怎么做”，不用重新下载
+- 详见 [docs/RESEARCH_BOT.md](docs/RESEARCH_BOT.md)
+
 ### 🔧 Agent 主动调用工具
 
 插件注册了三个 LLM Tool，供 Agent 主动调用：
@@ -114,6 +122,7 @@ AstrBot 插件：抖音/B站链接解析、下载与 AI 看视频，以及两个
 | 工具 | 权限 | action |
 |------|------|--------|
 | `video_browse` | 所有人 | `search` 搜索 · `recommend` 推荐 · `hot` 热门（抖音为热搜词）· `watch` 看视频（抽帧+转写总结）· `info` 链接信息；B站 / 抖音 |
+| `video_research` | 所有人 | `research` 研究问题（找视频→看→提炼→搜索 MCP 交叉验证）· `ask` 追问研究过的视频 · `sources` 来源 |
 | `video_download` | 所有人（30 秒限频） | 下载视频/抖音图文并发到当前聊天 |
 | `video_account` | 仅管理员 | `status` 账号状态 · `works` 我的作品 · `comments` 评论 · `profile` 资料 · `audit` 操作记录 |
 | `video_action` | 只能**提交申请** | `comment` · `reply` · `sign` · `avatar` · `delete` · `switch_account` · `upload` |
@@ -346,6 +355,7 @@ Bot：⚠️ 待确认 [6265] douyin·主号
 ### 通用命令
 ```
 /理解视频 URL   → 主动触发视频AI理解（支持抖音 / B站 BV、av、b23 短链）
+/研究 问题      → 视频研究：自动找视频、看、总结并交叉验证；/研究 追问 问题；/研究 来源
 ```
 
 > Agent 调用 `understand_video` 时，下载 + 模型分析可能超过 AstrBot 默认的 120 秒工具超时，
@@ -368,6 +378,7 @@ astrbot_plugin_videos_analysis/
 ├── tools/               # LLM Agent 工具
 │   ├── parse_tool       # parse_video_link
 │   ├── understand_tool  # understand_video
+│   ├── research_tool    # video_research（超时转后台）
 │   └── creator_tool     # creator_upload_video
 ├── services/            # 平台服务层
 │   ├── bilibili_service # B站解析下载
@@ -376,6 +387,8 @@ astrbot_plugin_videos_analysis/
 │   ├── gemini_service   # Gemini REST 客户端
 │   ├── account_manager  # 账号状态 / 注销 / 账号池轮换 / 定时巡检
 │   ├── creator_ops      # 二次确认、评论挑选、LLM 起草（平台无关）
+│   ├── research_service # 视频研究：规划→找视频→取文本→检索→提炼→交叉验证→成文；知识库与追问
+│   ├── mcp_search       # 发现并调用 AstrBot 里的搜索 MCP（交叉验证用）
 │   ├── audit_log        # 操作审计日志（audit.jsonl）
 │   ├── creator/         # 创作者平台实现：base.CreatorPlatform + douyin + bilibili
 │   ├── mimo_service     # MiMo 多模态
@@ -397,7 +410,13 @@ astrbot_plugin_videos_analysis/
 
 ## 🔄 更新日志
 
-### v1.0.0-rc.1（当前版本）
+### 未发布
+- 📚 新增视频研究助手 `video_research` / `/研究`：自然语言提问 → 搜索并挑选视频 → 字幕/转写（按需抽帧）→ 相关片段检索 →
+  带时间戳的知识点 → 多视频一致性 + 搜索 MCP 交叉验证 → 带出处的总结；研究过的视频进知识库，支持追问
+- 🔍 自动发现 AstrBot 已接入的搜索 MCP 工具（也可用 `research_search_tools` 指定），`/va_setup` 体检提示是否已接入
+- 🧪 测试增至 52 项（研究流水线、搜索 MCP 适配）
+
+### v1.0.0-rc.1
 - 🏷️ 显示名改为「短视频运营助手」，插件 ID 不变（老用户直接更新，配置和登录态都保留）；更正作者与仓库信息
   （v0.3.0 的重构提交误把作者和仓库写成了别人的）
 - 📱 抖音新设备验证引导：写操作遇到"短信验证码 / 原设备扫码"时，自动切到原设备扫码，把二维码发给执行确认的管理员；
