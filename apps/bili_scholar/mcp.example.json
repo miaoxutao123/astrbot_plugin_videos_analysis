@@ -1,0 +1,6 @@
+{
+  "mcpServers": {
+    "tavily": {"command": "npx", "args": ["-y", "tavily-mcp@latest"], "env": {"TAVILY_API_KEY": "tvly-..."}},
+    "searxng": {"url": "http://127.0.0.1:8080/mcp"}
+  }
+}

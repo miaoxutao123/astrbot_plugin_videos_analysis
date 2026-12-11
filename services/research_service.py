@@ -9,7 +9,7 @@
             → 实在没有语音才走完整的抽帧看图（browse_work）；depth=deep 时直接完整浏览
   4. 检索   每个视频的转写切成 ~60 秒的窗口，按与问题/子问题的字词重合度挑最相关的几段（控制 token）
   5. 提炼   每个视频并行：相关度、一句话回答、带时间戳的知识点（事实/观点/步骤/技巧，是否可核查）
-  6. 验证   多个视频说法一致 → 记为“多视频一致”；可核查的事实逐条用搜索 MCP 搜，一次模型调用批量判定
+  6. 验证   不同视频的相关说法互相标注，交给成文模型判断一致还是矛盾；可核查的事实逐条用搜索 MCP 搜，一次模型调用批量判定
             ✅ 网上资料支持 / ⚠️ 部分支持或说法不一 / ❌ 与网上资料矛盾 / ❔ 未找到依据
   7. 成文   模型按“结论 → 要点（带 [V1 03:12] 引用和验证标记）→ 分歧与注意”写；来源和链接由代码追加，保证准确
 
@@ -470,16 +470,16 @@ async def extract(plugin, event, question: str, aspects: list[str], entry: dict,
 
 
 def consensus(claims: list[dict], threshold: float = 0.34) -> None:
-    """不同视频里意思相近的说法互相标记（claims 原地加 agree=[其他视频编号]）。"""
+    """不同视频里字面相近的说法互相标记 related（只是“相关”，可能一致也可能矛盾——相反的说法字面也很像——交给成文模型判断）。"""
     for c in claims:
-        c.setdefault("agree", [])
+        c.setdefault("related", [])
     for i, a in enumerate(claims):
         for b in claims[i + 1:]:
             if a["v"] != b["v"] and similar(a["claim"], b["claim"]) >= threshold:
-                if b["v"] not in a["agree"]:
-                    a["agree"].append(b["v"])
-                if a["v"] not in b["agree"]:
-                    b["agree"].append(a["v"])
+                if b["v"] not in a["related"]:
+                    a["related"].append(b["v"])
+                if a["v"] not in b["related"]:
+                    b["related"].append(a["v"])
 
 
 JUDGE_PROMPT = """下面是从视频里提炼出的若干说法，每条后面附了网页搜索结果。请逐条判断网页资料是否支持这个说法：
@@ -493,12 +493,12 @@ supported=资料明确支持；partly=部分支持/有出入/说法不一；cont
 
 
 def pick_checkable(claims: list[dict], limit: int) -> list[dict]:
-    """优先核查：可核查的事实 > 相关度高的视频 > 多视频都提到的。意思重复的只查一条。"""
+    """优先核查：可核查的事实 > 相关度高的视频 > 有相关说法的。几乎一样的只查一条。"""
     cand = [c for c in claims if c.get("checkable") and c.get("kind") in ("fact", "tip", "step")]
-    cand.sort(key=lambda c: (-c.get("rel", 1), -len(c.get("agree", [])), c["order"]))
+    cand.sort(key=lambda c: (-c.get("rel", 1), -len(c.get("related", [])), c["order"]))
     out = []
     for c in cand:
-        if all(similar(c["claim"], o["claim"]) < 0.5 for o in out):
+        if all(similar(c["claim"], o["claim"]) < 0.8 for o in out):  # 字面相近≠意思相同，只去掉几乎一样的
             out.append(c)
         if len(out) >= limit:
             break
@@ -566,7 +566,7 @@ async def verify(plugin, event, question: str, claims: list[dict], limit: int) -
 COMPOSE_PROMPT = """你是视频知识研究助手。请根据下面从多个视频提炼的知识点（已标注出处和网页交叉验证结果），回答用户的问题。
 要求：
 1. 先用 2~3 句话直接回答（结论）；
-2. 再列 3~7 条要点，每条末尾标注出处，如 [V1 03:12]，多个视频都提到就都标上；经过网页核查的加标记：✅支持 ⚠️部分支持/说法不一 ❌与网上资料矛盾；
+2. 再列 3~7 条要点，每条末尾标注出处，如 [V1 03:12]，多个视频意思一致就都标上（标了“有相关说法”的要自己对照：一致就合并，矛盾就写进分歧）；经过网页核查的加标记：✅支持 ⚠️部分支持/说法不一 ❌与网上资料矛盾；
 3. 如果视频之间有分歧、或被网上资料否定、或只是个人观点，单独写“⚠️ 分歧与注意”；
 4. 只用给出的材料，不要编造；纯文本，可以用少量 emoji，不要用 Markdown 标题和表格；总长度 400~900 字。
 不要输出来源列表（系统会自动附上）。
@@ -583,8 +583,8 @@ def _material(sources: list[dict], claims: list[dict]) -> str:
         for c in (c for c in claims if c["v"] == s["v"]):
             tag = f" [V{c['v']} {fmt_t(c['t'])}]" if c.get("t") is not None else f" [V{c['v']}]"
             extra = ""
-            if c.get("agree"):
-                extra += f"（V{'、V'.join(map(str, c['agree']))} 也提到）"
+            if c.get("related"):
+                extra += f"（V{'、V'.join(map(str, c['related']))} 有相关说法，请对照是一致还是矛盾）"
             if c.get("verify"):
                 vv = c["verify"]
                 extra += f"（网页核查：{VERDICT_MARK[vv['verdict']]}{VERDICT_CN[vv['verdict']]}，{vv['reason']}）"

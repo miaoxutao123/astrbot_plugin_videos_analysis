@@ -1,0 +1,29 @@
+[project]
+name = "bili-scholar"
+version = "0.1.0"
+description = "自然语言驱动的 B站 知识查找与分析：找视频、读字幕、提炼要点、搜索 MCP 交叉验证、带出处回答，并附可复现的评测"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "anthropic>=1.0",
+    "httpx>=0.24",
+    "mcp>=1.2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-asyncio>=0.23"]
+
+[project.scripts]
+bili-scholar = "bili_scholar.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["bili_scholar*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]

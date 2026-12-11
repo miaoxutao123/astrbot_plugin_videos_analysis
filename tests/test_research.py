@@ -63,9 +63,19 @@ def test_consensus_and_pick_checkable():
         {"claim": "我个人更喜欢写循环", "v": 2, "kind": "opinion", "checkable": False, "rel": 2, "order": 3},
     ]
     rs.consensus(claims)
-    assert claims[0]["agree"] == [2] and claims[1]["agree"] == [1] and claims[2]["agree"] == []
+    assert claims[0]["related"] == [2] and claims[1]["related"] == [1] and claims[2]["related"] == []
     picked = rs.pick_checkable(claims, 5)
-    assert len(picked) == 1 and picked[0]["v"] == 1  # 重复说法只查一条，观点不查
+    assert len(picked) == 1 and picked[0]["v"] == 1  # 几乎一样的说法只查一条，观点不查
+
+
+def test_contradictory_claims_are_not_deduplicated():
+    """字面很像但意思相反的说法必须分别核查（相似度 0.56 > 意思相同的改写 0.42）。"""
+    claims = [
+        {"claim": "光合作用释放的氧气来自二氧化碳", "v": 1, "kind": "fact", "checkable": True, "rel": 3, "order": 1},
+        {"claim": "光合作用释放的氧气来自水的光解", "v": 2, "kind": "fact", "checkable": True, "rel": 3, "order": 2},
+    ]
+    rs.consensus(claims)
+    assert len(rs.pick_checkable(claims, 5)) == 2
 
 
 def test_score_prefers_relevant_substantive_videos():
@@ -232,7 +242,7 @@ async def test_research_end_to_end(pipeline):
     assert "交叉验证" in report and "✅1" in report and "⚠️1" in report and "wikipedia" in report
     assert res["verified"] == 2 and len(search.mcp_client.calls) == 2  # 两个视频的“产物”说法合并，只查两条
     compose = next(c for c in calls if "回答用户的问题" in c)
-    assert "[V1 00:30]" in compose and "V2 也提到" in compose and "网页核查：✅" in compose
+    assert "[V1 00:30]" in compose and "V2 有相关说法" in compose and "网页核查：✅" in compose
     # 追问：复用知识库，不再搜索/下载
     ans = await rs.ask(plugin, ev, "在哪里进行？")
     asked = calls[-1]
