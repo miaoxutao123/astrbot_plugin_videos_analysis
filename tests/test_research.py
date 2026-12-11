@@ -283,3 +283,26 @@ async def test_tool_goes_background_when_slow(pipeline, monkeypatch):
     assert (await research_tool.video_research(plugin, ev, "research", "问题"))["status"] == "busy"
     await asyncio.sleep(0.4)
     assert plugin.sent and "慢报告" in plugin.sent[0][1]
+
+
+async def test_verify_never_invents_sources_or_judges_failed_searches(monkeypatch):
+    # 审计 P0-2：搜索失败 → 无法核实；模型没指明依据 → 不自动挂第一条搜索结果
+    claims = [{"claim": "光合作用释放的氧气来自水的光解", "checkable": True, "kind": "fact", "v": 1, "rel": 2, "order": 1},
+              {"claim": "深海热泉附近的生物不依赖阳光生存", "checkable": True, "kind": "fact", "v": 1, "rel": 2, "order": 2}]
+    monkeypatch.setattr(mcp_search, "discover", lambda plugin: [object()])
+
+    async def fake_search(plugin, q, n=4):
+        if "热泉" in q:
+            return {"error": "timeout"}
+        return {"engine": "fake", "hits": [{"title": "百科", "url": "https://a.example", "snippet": "氧气来自水"}]}
+
+    async def fake_llm(plugin, event, prompt, system=None):
+        return '[{"id": 1, "verdict": "supported", "reason": "x"}, {"id": 2, "verdict": "supported", "refs": [1]}]'
+
+    monkeypatch.setattr(mcp_search, "web_search", fake_search)
+    monkeypatch.setattr(rs, "llm", fake_llm)
+    plugin = types.SimpleNamespace(config={})
+    await rs.verify(plugin, FakeEvent(), "?", claims, 5)
+    by = {c["claim"][:4]: c["verify"] for c in claims}
+    assert by["光合作用"]["verdict"] == "unverified" and by["光合作用"]["refs"] == []
+    assert by["深海热泉"]["verdict"] == "unverified" and "搜索失败" in by["深海热泉"]["reason"]

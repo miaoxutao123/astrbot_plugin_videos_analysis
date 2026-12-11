@@ -1,0 +1,4 @@
+// UP主观点 / 近期内容类题目模板：模型和网页常识都答不了，必须由人看参考视频后补写标准答案。
+// 补完后去掉 needs_ground_truth，再用 --dataset 指向这个文件或合并进 knowledge_qa.jsonl。
+{"id": "up-01", "domain": "UP主观点", "kind": "uploader", "needs_ground_truth": true, "split": "holdout", "question": "（填写）某知识区 UP 主在某期视频里对某问题的核心观点是什么？", "reference_bvid": "BV1xxxxxxxxx", "key_facts": ["（看完参考视频后，写下可独立判断的要点，附视频时间点）"], "misconceptions": [], "note": "答案只存在于具体视频里，无法凭常识出题；必须由人看完 reference_bvid 后补写 key_facts，再去掉 needs_ground_truth"}
+{"id": "recent-01", "domain": "近期内容", "kind": "recent", "needs_ground_truth": true, "split": "holdout", "question": "（填写）最近一个月 B站 上关于某新发布产品/事件的视频普遍怎么评价？", "reference_bvid": "BV1xxxxxxxxx", "as_of": "YYYY-MM-DD", "key_facts": ["（按 as_of 当天的公开资料核对后填写）"], "misconceptions": [], "note": "近期题有时效性：写明 as_of，过期后要重新核对或删除"}

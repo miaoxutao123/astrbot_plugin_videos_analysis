@@ -15,7 +15,8 @@ CHUNK = 30
 
 
 async def _ffmpeg(*args: str) -> bool:
-    proc = await asyncio.create_subprocess_exec("ffmpeg", "-y", "-loglevel", "error", *args,
+    # 只允许读写本地文件，防止构造的媒体文件让 ffmpeg 去访问网络或其他协议
+    proc = await asyncio.create_subprocess_exec("ffmpeg", "-y", "-loglevel", "error", "-protocol_whitelist", "file", *args,
                                                 stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
     await proc.communicate()
     return proc.returncode == 0

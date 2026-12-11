@@ -11,7 +11,7 @@ import asyncio
 import hashlib
 import re
 import time
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urljoin, urlsplit
 
 import httpx
 
@@ -24,6 +24,13 @@ _MIXIN = [
     57, 62, 11, 36, 20, 34, 44, 52,
 ]
 BV_RE = re.compile(r"BV1[0-9A-Za-z]{9}")
+COOKIE_DOMAINS = ("bilibili.com", "hdslb.com")  # 登录 cookie 只发给这些域名（字幕 URL 来自接口返回，不能盲目信任）
+
+
+def cookie_allowed(url: str) -> bool:
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    return parts.scheme == "https" and any(host == d or host.endswith("." + d) for d in COOKIE_DOMAINS)
 
 
 def mixin_key(img_url: str, sub_url: str) -> str:
@@ -75,7 +82,8 @@ class BiliClient:
         self._last = 0.0
         self._lock = asyncio.Lock()
         self._wbi: tuple[str, float] = ("", 0.0)
-        self._http = httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers={"User-Agent": UA})
+        # 不自动跟随重定向：每一跳都重新判断该不该带 cookie，防止被重定向到别的网站时把登录态带过去
+        self._http = httpx.AsyncClient(timeout=timeout, follow_redirects=False, headers={"User-Agent": UA})
 
     async def aclose(self):
         await self._http.aclose()
@@ -92,7 +100,15 @@ class BiliClient:
             self._last = time.monotonic()
         url = path if path.startswith("http") else API + path
         cookie = "; ".join(f"{k}={v}" for k, v in self.cookies.items())
-        r = await self._http.get(url, params=params, headers={"Referer": referer, "Cookie": cookie})
+        for _ in range(5):
+            headers = {"Referer": referer}
+            if cookie and cookie_allowed(url):
+                headers["Cookie"] = cookie
+            r = await self._http.get(url, params=params, headers=headers)
+            if r.status_code in (301, 302, 303, 307, 308) and r.headers.get("location"):
+                url, params = urljoin(str(r.url), r.headers["location"]), None
+                continue
+            break
         if not r.text.lstrip().startswith(("{", "[")):
             raise RuntimeError(f"B站接口被拦截 (HTTP {r.status_code})")
         return r.json()
@@ -201,7 +217,7 @@ class BiliClient:
 
     async def download(self, url: str, path: str, max_mb: float = 50, referer: str = "https://www.bilibili.com/") -> str:
         size = 0
-        async with self._http.stream("GET", url, headers={"Referer": referer}) as r:
+        async with self._http.stream("GET", url, headers={"Referer": referer}, follow_redirects=True) as r:  # 不带 cookie
             r.raise_for_status()
             with open(path, "wb") as f:
                 async for chunk in r.aiter_bytes(1 << 16):

@@ -2,7 +2,8 @@
 评测运行器：同一批问题跑三组，对比“看视频 + 交叉验证”到底有没有让回答更准确。
 
   closed_book  模型直接回答（不看视频、不搜索）——对照组
-  videos_only  看视频 + 提炼，不做网页交叉验证（复用 full 选中的同一批视频，只隔离“验证”这一个变量）
+  videos_only  看视频 + 提炼，不做网页交叉验证（复用 full 选中的同一批视频和提炼出的同一批知识点，只重新成文，
+               因此与 full 的差异只来自“验证”这一个变量；full 失败时退回为同一批视频重新跑）
   full         完整流水线
 
 输出到 out_dir：
@@ -18,12 +19,14 @@ import os
 import time
 
 from . import judge as J
-from .metrics import deterministic, mean, paired_bootstrap, pct
+from .metrics import deterministic, mean, model_family, paired_bootstrap, pct
 
 CONFIGS = ("closed_book", "videos_only", "full")
 
 
-def load_dataset(path: str, limit: int | None = None, ids: list[str] | None = None) -> list[dict]:
+def load_dataset(path: str, limit: int | None = None, ids: list[str] | None = None, split: str | None = None) -> list[dict]:
+    """split：tune（调参集，迭代时只看它）/ holdout（保留集，最后报告用）/ None（全部）。
+    需要人工补参考视频的题（needs_ground_truth=true）默认跳过。"""
     items = []
     with open(path, encoding="utf-8") as f:
         for line in f:
@@ -32,6 +35,10 @@ def load_dataset(path: str, limit: int | None = None, ids: list[str] | None = No
                 items.append(json.loads(line))
     if ids:
         items = [i for i in items if i["id"] in ids]
+    else:
+        items = [i for i in items if not i.get("needs_ground_truth")]
+    if split:
+        items = [i for i in items if i.get("split", "tune") == split]
     return items[:limit] if limit else items
 
 
@@ -41,6 +48,8 @@ async def run_one(researcher, item: dict, config: str, reuse: dict | None = None
         if config == "closed_book":
             return await researcher.closed_book(q)
         if config == "videos_only":
+            if reuse and reuse.get("claims") and reuse.get("status") in ("done", "degraded"):
+                return await researcher.recompose(reuse, verify=False)
             vids = [s["bvid"] for s in (reuse or {}).get("sources") or []] or None
             return await researcher.research(q, videos=vids, verify=False)
         return await researcher.research(q, verify=True)
@@ -54,6 +63,8 @@ async def evaluate(researcher, judge, dataset: list[dict], out_dir: str, configs
     raw_path = os.path.join(out_dir, "raw.jsonl")
     rows = []
     t0 = time.monotonic()
+    tested = getattr(researcher.llm, "name", "")
+    judge_name = getattr(judge, "name", "") if judge is not None and use_judge else ""
     with open(raw_path, "w", encoding="utf-8") as raw:
         for n, item in enumerate(dataset, 1):
             results = {}
@@ -81,6 +92,8 @@ async def evaluate(researcher, judge, dataset: list[dict], out_dir: str, configs
                     f"grounded={_f(m.get('grounded_rate'))} cites={m['citations']} {m.get('seconds')}s")
     summary = summarize(rows, configs)
     summary["wall_seconds"] = round(time.monotonic() - t0, 1)
+    summary["tested_model"], summary["judge_model"] = tested, judge_name
+    summary["judge_same_family"] = bool(judge_name) and model_family(tested) == model_family(judge_name)
     with open(os.path.join(out_dir, "summary.json"), "w", encoding="utf-8") as f:
         json.dump(summary, f, ensure_ascii=False, indent=2)
     with open(os.path.join(out_dir, "report.md"), "w", encoding="utf-8") as f:
@@ -114,6 +127,13 @@ def summarize(rows: list[dict], configs) -> dict:
             output_tokens=mean([m.get("output_tokens") for m in ms]), search_calls=mean([m.get("search_calls") for m in ms]),
             verified=mean([m.get("verified") for m in ms]),
             verdicts={k: sum(m["verdicts"][k] for m in ms) for k in ("supported", "partly", "contradicted", "unverified")},
+            judge_failures=sum(1 for m in ms if m.get("judge_failed") or m.get("ground_judge_failed")),
+            uncited_share=mean([m.get("uncited_share") for m in ms]),
+            invalid_citations_fixed=sum(m.get("invalid_citations_fixed") or 0 for m in ms),
+            stripped_marks=sum(m.get("stripped_marks") or 0 for m in ms),
+            search_failed=sum(m.get("search_failed") or 0 for m in ms),
+            llm_failures=sum(m.get("llm_failures") or 0 for m in ms),
+            served_models=_merge_models(ms),
         )
         out["configs"][cfg] = agg
 
@@ -135,6 +155,14 @@ def summarize(rows: list[dict], configs) -> dict:
     return out
 
 
+def _merge_models(ms):
+    out = {}
+    for m in ms:
+        for k, n in (m.get("served_models") or {}).items():
+            out[k] = out.get(k, 0) + n
+    return out
+
+
 LABELS = {
     "fact_recall": "关键事实召回 ↑", "fact_contradiction": "事实错误率 ↓", "misconception_rate": "误区采信率 ↓",
     "misconception_refuted": "误区纠正率 ↑", "grounded_rate": "引用忠实度 ↑", "citation_valid_rate": "引用有效率 ↑",
@@ -145,7 +173,17 @@ LABELS = {
 def render_report(summary: dict, rows: list[dict], dataset: list[dict]) -> str:
     cfgs = list(summary["configs"])
     lines = ["# Bili Scholar 评测报告", "",
-             f"- 题目数：{len(dataset)}　组别：{'、'.join(cfgs)}　总耗时：{summary.get('wall_seconds')} 秒", ""]
+             f"- 题目数：{len(dataset)}　组别：{'、'.join(cfgs)}　总耗时：{summary.get('wall_seconds')} 秒",
+             f"- 被测模型：{summary.get('tested_model') or '—'}　评审模型：{summary.get('judge_model') or '（未评审）'}"]
+    if summary.get("judge_same_family"):
+        lines.append("- ⚠️ 评审模型与被测模型同一家族，可能偏向自己的表述；建议用 --judge 换一个不同厂商的模型复评")
+    served = {}
+    for c in cfgs:
+        for k, n in (summary["configs"][c].get("served_models") or {}).items():
+            served[k] = served.get(k, 0) + n
+    if served:
+        lines.append("- 实际提供服务的模型（含服务端回退）：" + "，".join(f"{k}×{n}" for k, n in served.items()))
+    lines.append("")
     lines += ["## 准确性", "", "| 指标 | " + " | ".join(cfgs) + " |", "|---|" + "---|" * len(cfgs)]
     for k in METRIC_KEYS:
         lines.append(f"| {LABELS[k]} | " + " | ".join(_f(summary['configs'][c].get(k), True) for c in cfgs) + " |")
@@ -157,11 +195,16 @@ def render_report(summary: dict, rows: list[dict], dataset: list[dict]) -> str:
     lines += ["", "## 效率与成本（每题平均）", "", "| 指标 | " + " | ".join(cfgs) + " |", "|---|" + "---|" * len(cfgs)]
     for k, label in (("seconds_p50", "耗时 P50 (秒)"), ("seconds_p90", "耗时 P90 (秒)"), ("llm_calls", "模型调用次数"),
                      ("input_tokens", "输入 token"), ("output_tokens", "输出 token"), ("search_calls", "网页搜索次数"),
-                     ("verified", "核查说法数")):
+                     ("verified", "核查说法数"), ("uncited_share", "无引用句子占比")):
         lines.append(f"| {label} | " + " | ".join(_f(summary['configs'][c].get(k)) for c in cfgs) + " |")
     if "full" in summary["configs"]:
         v = summary["configs"]["full"]["verdicts"]
         lines += ["", f"交叉验证结论分布（full）：✅{v['supported']} ⚠️{v['partly']} ❌{v['contradicted']} ❔{v['unverified']}"]
+    lines += ["", "## 可靠性计数（总数）", "", "| 项目 | " + " | ".join(cfgs) + " |", "|---|" + "---|" * len(cfgs)]
+    for k, label in (("judge_failures", "评审失败题数（指标记为空，不计入均值）"), ("llm_failures", "被测模型调用失败次数"),
+                     ("search_failed", "网页搜索失败条数"), ("invalid_citations_fixed", "被拦下的无效引用"),
+                     ("stripped_marks", "被去掉的无依据验证标记")):
+        lines.append(f"| {label} | " + " | ".join(str(summary['configs'][c].get(k, 0)) for c in cfgs) + " |")
     lines += ["", "## 分领域关键事实召回", "", "| 领域 | " + " | ".join(cfgs) + " |", "|---|" + "---|" * len(cfgs)]
     for d, cs in sorted(summary["by_domain"].items()):
         lines.append(f"| {d} | " + " | ".join(_f(cs.get(c), True) for c in cfgs) + " |")

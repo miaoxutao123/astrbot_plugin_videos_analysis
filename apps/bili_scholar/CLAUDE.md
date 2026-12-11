@@ -13,6 +13,11 @@
 1. **检查配置**：`bili-scholar doctor`，四项都应为 ✅（B站字幕需要 `BILI_COOKIE`，交叉验证需要 `mcp.json` 里有搜索 MCP）。
 2. **跑评测并录制**：`bili-scholar eval --out runs/<日期> --record runs/<日期>/cassette.json`
    - 先用 `--limit 3` 试跑，确认无报错、成本可接受，再跑全量。
+   - 调参时只跑 `--split tune`，最后用 `--split holdout` 报告；评审最好用不同厂商的模型（`--judge openai:<模型>`，
+     或设置 `BILI_SCHOLAR_JUDGE_MODEL` + `OPENAI_BASE_URL/OPENAI_API_KEY`），同家族时报告会标出警告。
+   - 报告的“可靠性计数”里：评审失败题数 > 0 时对应指标为空、不计入均值；“被拦下的无效引用 / 被去掉的无依据验证标记”
+     说明成文模型在编造出处，即使用户看到的已被拦下，也要查原因。
+   - UP主观点、近期内容这类题模型和网页常识都答不了，用 `evals/bili_specific.template.jsonl` 由人看参考视频后补写标准答案。
 3. **读报告**：`runs/<日期>/report.md`。重点：
    - full 相对 closed_book 的“关键事实召回 / 事实错误率 / 误区采信率”差值及 95% CI 是否跨 0；
    - full 相对 videos_only 的差值 = 网页交叉验证的净贡献；

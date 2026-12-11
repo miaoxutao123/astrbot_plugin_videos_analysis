@@ -553,9 +553,12 @@ async def verify(plugin, event, question: str, claims: list[dict], limit: int) -
                 continue
             if h.get("url"):
                 refs.append({"title": h["title"], "url": h["url"]})
-        if not refs and verdict != "unverified":
-            refs = [{"title": h["title"], "url": h["url"]} for h in c["_hits"][:1] if h.get("url")]
-        c["verify"] = {"verdict": verdict, "reason": str(v.get("reason") or "")[:120], "refs": refs[:2]}
+        reason = str(v.get("reason") or "")[:120]
+        if not c["_hits"]:  # 搜索失败：不管模型怎么说，一律无法核实
+            verdict, reason, refs = "unverified", "网页搜索失败，无法核实", []
+        elif not refs and verdict != "unverified":  # 没指明依据哪条资料的结论不算数，不替它挑来源
+            verdict, reason = "unverified", "核查没有给出可用的资料依据"
+        c["verify"] = {"verdict": verdict, "reason": reason, "refs": refs[:2]}
     for c in claims:
         c.pop("_hits", None)
     return {"engine": engine, "checked": len(targets), "note": ""}

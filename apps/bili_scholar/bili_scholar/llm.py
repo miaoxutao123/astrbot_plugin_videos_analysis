@@ -25,8 +25,9 @@ class Usage:
     seconds: float = 0.0
     failures: int = 0
     by_purpose: dict = field(default_factory=dict)
+    models: dict = field(default_factory=dict)  # 实际提供服务的模型（服务端回退时会和请求的不同）→ 调用次数
 
-    def add(self, purpose: str, tin: int, tout: int, secs: float, ok: bool = True):
+    def add(self, purpose: str, tin: int, tout: int, secs: float, ok: bool = True, model: str = ""):
         self.calls += 1
         self.input_tokens += tin
         self.output_tokens += tout
@@ -36,10 +37,13 @@ class Usage:
         p["calls"] += 1
         p["input_tokens"] += tin
         p["output_tokens"] += tout
+        if model:
+            self.models[model] = self.models.get(model, 0) + 1
 
     def snapshot(self) -> dict:
         return {"calls": self.calls, "input_tokens": self.input_tokens, "output_tokens": self.output_tokens,
-                "llm_seconds": round(self.seconds, 1), "failures": self.failures, "by_purpose": dict(self.by_purpose)}
+                "llm_seconds": round(self.seconds, 1), "failures": self.failures, "by_purpose": dict(self.by_purpose),
+                "models": dict(self.models)}
 
 
 class BaseLLM:
@@ -95,7 +99,8 @@ class AnthropicLLM(BaseLLM):
             return ""
         u = resp.usage
         ok = resp.stop_reason != "refusal"
-        self.usage.add(purpose, u.input_tokens or 0, u.output_tokens or 0, time.monotonic() - t0, ok=ok)
+        self.usage.add(purpose, u.input_tokens or 0, u.output_tokens or 0, time.monotonic() - t0, ok=ok,
+                       model=getattr(resp, "model", "") or self.model)
         if not ok:
             cat = getattr(resp.stop_details, "category", None) if resp.stop_details else None
             log.warning("[llm] 模型拒答（%s，类别 %s）", purpose, cat)
@@ -126,7 +131,8 @@ class OpenAICompatLLM(BaseLLM):
             self.usage.add(purpose, 0, 0, time.monotonic() - t0, ok=False)
             return ""
         u = data.get("usage") or {}
-        self.usage.add(purpose, u.get("prompt_tokens", 0), u.get("completion_tokens", 0), time.monotonic() - t0)
+        self.usage.add(purpose, u.get("prompt_tokens", 0), u.get("completion_tokens", 0), time.monotonic() - t0,
+                       model=data.get("model") or self.model)
         try:
             return (data["choices"][0]["message"]["content"] or "").strip()
         except (KeyError, IndexError, TypeError):

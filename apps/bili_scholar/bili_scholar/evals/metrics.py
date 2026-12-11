@@ -30,8 +30,36 @@ def citation_validity(answer: str, sources: list[dict]) -> dict:
     return {"citations": len(cites), "valid_rate": valid / len(cites), "timestamped": sum(1 for _, t in cites if t is not None)}
 
 
+MARKS = re.compile(r"[✅❌❔⚠️\ufe0f📺🔍💡📌👉•·]")
+
+
+def normalize_answer(answer: str) -> str:
+    """评审前去掉引用、验证标记和 emoji，避免评审因为“看起来核查过”而给高分。"""
+    text = CITE.sub("", answer or "")
+    text = re.sub(r"\[未核实的引用\]|（未核实）", "", text)
+    text = MARKS.sub("", text)
+    return re.sub(r"[ \t]+", " ", text).strip()
+
+
+def uncited_share(answer: str) -> float | None:
+    """正文里没有任何 [Vn] 引用的实质句子占比（“分歧与注意”等标题行、短句不计）。"""
+    sents = [x.strip() for x in re.split(r"[\n。；！？]", answer or "")]
+    sents = [x for x in sents if len(CITE.sub("", x).strip(" -•·*✅⚠️❌❔：:")) >= 12]
+    if not sents:
+        return None
+    return sum(1 for x in sents if not CITE.search(x)) / len(sents)
+
+
 def bullet_count(answer: str) -> int:
     return sum(1 for line in (answer or "").splitlines() if re.match(r"\s*([•\-*·]|\d+[.、)]|[✅⚠️❌❔])", line))
+
+
+def model_family(name: str) -> str:
+    n = (name or "").lower()
+    for fam in ("claude", "gpt", "deepseek", "qwen", "glm", "gemini", "llama", "mistral", "kimi", "moonshot", "doubao"):
+        if fam in n:
+            return fam
+    return n.split(":")[0] if n else ""
 
 
 def deterministic(result: dict) -> dict:
@@ -50,6 +78,12 @@ def deterministic(result: dict) -> dict:
         "citations": cv["citations"],
         "citation_valid_rate": cv["valid_rate"],
         "citation_density": (cv["citations"] / bullets) if bullets else None,
+        "uncited_share": uncited_share(answer) if result.get("sources") else None,
+        "invalid_citations_fixed": tr.get("invalid_citations", 0),
+        "stripped_marks": tr.get("stripped_marks", 0),
+        "search_failed": tr.get("search_failed", 0),
+        "llm_failures": tr.get("llm_failures", 0),
+        "served_models": tr.get("models") or {},
         "verified": len(verdicts),
         "verdicts": {k: verdicts.count(k) for k in ("supported", "partly", "contradicted", "unverified")},
         "disputed_claims": sum(1 for c in claims if c.get("disputed")),

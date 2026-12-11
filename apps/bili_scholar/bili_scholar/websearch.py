@@ -35,6 +35,18 @@ COUNT_KEYS = ("max_results", "maxResults", "num_results", "numResults", "count",
 _URL = re.compile(r"https?://[^\s\"'<>)\]}，。]+")
 
 
+_SAFE_ENV = ("PATH", "HOME", "USERPROFILE", "SYSTEMROOT", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "TMPDIR", "LANG",
+             "LC_ALL", "SHELL", "TERM", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
+             "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE")
+
+
+def subprocess_env(cfg: dict) -> dict:
+    """搜索 MCP 子进程只拿到运行必需的变量 + 配置里写明的 env；不继承 ANTHROPIC_API_KEY、BILI_COOKIE 等密钥。"""
+    env = {k: os.environ[k] for k in _SAFE_ENV if k in os.environ}
+    env.update({k: str(v) for k, v in (cfg.get("env") or {}).items()})
+    return env
+
+
 @dataclass
 class SearchTool:
     server: str
@@ -199,20 +211,21 @@ class WebSearch:
 
     async def _open(self, name: str, cfg: dict):
         if cfg.get("url"):
-            try:  # mcp 2.x
-                from mcp.client.streamable_http import streamable_http_client
+            headers = cfg.get("headers") or {}
+            try:  # mcp 2.x：headers 不是参数，要放进自己的 HTTP 客户端，否则需要鉴权的搜索服务会失败
+                from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
 
-                streams = await self._stack.enter_async_context(streamable_http_client(cfg["url"]))
+                client = await self._stack.enter_async_context(create_mcp_http_client(headers=headers))
+                streams = await self._stack.enter_async_context(streamable_http_client(cfg["url"], http_client=client))
             except ImportError:  # mcp 1.x
                 from mcp.client.streamable_http import streamablehttp_client
 
-                streams = await self._stack.enter_async_context(streamablehttp_client(cfg["url"], headers=cfg.get("headers")))
+                streams = await self._stack.enter_async_context(streamablehttp_client(cfg["url"], headers=headers))
             return streams[0], streams[1]
         from mcp import StdioServerParameters
         from mcp.client.stdio import stdio_client
 
-        params = StdioServerParameters(command=cfg["command"], args=cfg.get("args") or [],
-                                       env={**os.environ, **(cfg.get("env") or {})})
+        params = StdioServerParameters(command=cfg["command"], args=cfg.get("args") or [], env=subprocess_env(cfg))
         streams = await self._stack.enter_async_context(stdio_client(params))
         return streams[0], streams[1]
 

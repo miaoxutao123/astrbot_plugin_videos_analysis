@@ -66,7 +66,7 @@ class ScriptedLLM(BaseLLM):
 
     async def complete(self, prompt, system=None, purpose="", max_tokens=0):
         self.prompts.append((purpose, prompt))
-        self.usage.add(purpose, len(prompt), 50, 0.01)
+        self.usage.add(purpose, len(prompt), 50, 0.01, model="fake-model")
         if self.broken:
             return ""
         if purpose == "plan":

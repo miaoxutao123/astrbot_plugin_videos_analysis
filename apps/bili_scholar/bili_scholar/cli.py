@@ -107,6 +107,13 @@ async def cmd_chat(a):
                 print(res.get("answer") or f"失败：{res.get('error')}")
 
 
+def _default_judge() -> str:
+    """评审尽量与被测模型不同家族：配置了 OpenAI 兼容接口和 BILI_SCHOLAR_JUDGE_MODEL 时用它，否则用 Claude 并在报告里标注同家族。"""
+    if os.environ.get("OPENAI_BASE_URL") and os.environ.get("OPENAI_API_KEY") and os.environ.get("BILI_SCHOLAR_JUDGE_MODEL"):
+        return "openai:" + os.environ["BILI_SCHOLAR_JUDGE_MODEL"]
+    return "anthropic:claude-opus-5-5@high"
+
+
 async def cmd_eval(a):
     from .evals.runner import CONFIGS, evaluate, load_dataset
 
@@ -115,12 +122,12 @@ async def cmd_eval(a):
         cassette = Cassette(a.replay, "replay")
     elif a.record:
         cassette = Cassette(a.record, "record")
-    data = load_dataset(a.dataset, a.limit, a.ids.split(",") if a.ids else None)
+    data = load_dataset(a.dataset, a.limit, a.ids.split(",") if a.ids else None, split=a.split)
     configs = tuple(a.configs.split(",")) if a.configs else CONFIGS
     # 评测用独立的知识库，避免被日常使用的缓存影响；回放模式下字幕来自 cassette
     kb_path = os.path.join(a.out, "kb.json")
     async with build(a.llm, cassette=cassette, kb_path=kb_path, cfg=_cfg(a)) as r:
-        judge = None if a.no_judge else make_llm(a.judge or os.environ.get("BILI_SCHOLAR_JUDGE", "anthropic:claude-opus-5-5@high"))
+        judge = None if a.no_judge else make_llm(a.judge or os.environ.get("BILI_SCHOLAR_JUDGE") or _default_judge())
         summary = await evaluate(r, judge, data, a.out, configs, use_judge=not a.no_judge)
     print(f"\n完成：{a.out}/report.md")
     for cfg, m in summary["configs"].items():
@@ -192,9 +199,10 @@ def main(argv=None):
     s.add_argument("--configs", help="逗号分隔：closed_book,videos_only,full")
     s.add_argument("--limit", type=int)
     s.add_argument("--ids", help="只跑这些题，逗号分隔")
+    s.add_argument("--split", choices=["tune", "holdout"], help="只跑调参集或保留集（默认全部）")
     s.add_argument("--record", help="录制数据源到 cassette 文件")
     s.add_argument("--replay", help="从 cassette 回放数据源（不联网）")
-    s.add_argument("--judge", help="评审模型，默认 anthropic:claude-opus-5-5@high")
+    s.add_argument("--judge", help="评审模型；默认优先用 openai:$BILI_SCHOLAR_JUDGE_MODEL（与被测模型不同家族），否则 anthropic:claude-opus-5-5@high")
     s.add_argument("--no-judge", action="store_true", help="只算确定性指标")
 
     s = sub.add_parser("doctor", help="检查配置")
