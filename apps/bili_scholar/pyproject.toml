@@ -5,9 +5,9 @@ description = "自然语言驱动的 B站 知识查找与分析：找视频、�
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
-    "anthropic>=1.0",
-    "httpx>=0.24",
-    "mcp>=1.2",
+    "anthropic>=1.0,<3",
+    "httpx>=0.24,<1",
+    "mcp>=1.2,<3",
 ]
 
 [project.optional-dependencies]

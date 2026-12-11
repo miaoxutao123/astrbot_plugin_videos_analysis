@@ -36,13 +36,14 @@ _URL = re.compile(r"https?://[^\s\"'<>)\]}，。]+")
 
 
 _SAFE_ENV = ("PATH", "HOME", "USERPROFILE", "SYSTEMROOT", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "TMPDIR", "LANG",
-             "LC_ALL", "SHELL", "TERM", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
-             "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE")
+             "LC_ALL", "SHELL", "TERM", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE")
+# 代理变量可能带账号密码，默认不传；需要时在 mcp.json 该服务器下写 "inherit_env": ["HTTPS_PROXY", ...]
 
 
 def subprocess_env(cfg: dict) -> dict:
     """搜索 MCP 子进程只拿到运行必需的变量 + 配置里写明的 env；不继承 ANTHROPIC_API_KEY、BILI_COOKIE 等密钥。"""
-    env = {k: os.environ[k] for k in _SAFE_ENV if k in os.environ}
+    names = list(_SAFE_ENV) + [str(n) for n in cfg.get("inherit_env") or []]
+    env = {k: os.environ[k] for k in names if k in os.environ}
     env.update({k: str(v) for k, v in (cfg.get("env") or {}).items()})
     return env
 

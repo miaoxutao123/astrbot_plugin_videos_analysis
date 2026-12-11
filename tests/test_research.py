@@ -266,6 +266,8 @@ async def test_research_falls_back_when_model_unavailable(pipeline, monkeypatch)
     monkeypatch.setattr(rs, "llm", dead)
     res = await rs.research(plugin, FakeEvent(), "光合作用的原理是什么", verify_on=False)
     assert res["status"] == "done" and "从 2 个视频里整理到这些要点" in res["report"]
+    # 审计 R2-P0-4：提炼失败不把原始转写冒充成知识点
+    assert "今天讲光合作用" not in res["report"] and "提炼失败" in res["report"]
 
 
 async def test_tool_goes_background_when_slow(pipeline, monkeypatch):
@@ -306,3 +308,40 @@ async def test_verify_never_invents_sources_or_judges_failed_searches(monkeypatc
     by = {c["claim"][:4]: c["verify"] for c in claims}
     assert by["光合作用"]["verdict"] == "unverified" and by["光合作用"]["refs"] == []
     assert by["深海热泉"]["verdict"] == "unverified" and "搜索失败" in by["深海热泉"]["reason"]
+
+
+async def test_plugin_final_answer_is_validated_and_data_fenced(pipeline, monkeypatch):
+    # 审计 R2-P0-4：插件也校验成文里的引用和验证标记，外部内容放进数据标签、用数据系统提示
+    plugin, calls, _ = pipeline
+    base = rs.llm
+    systems = []
+
+    async def patched(plugin, event, prompt, system=None):
+        systems.append((prompt[:20], system))
+        if "回答用户的问题" in prompt:
+            calls.append(prompt)
+            return ("结论：在叶绿体进行。\n• 在叶绿体进行 [V1 00:30] ✅\n• 在叶绿体进行 [V1 00:30] ⚠️\n"
+                    "• 产物是葡萄糖和氧气 [V1 01:00] ✅\n• 编造的出处 【V9 99:00】 ✅\n"
+                    "• 时间点没有内容 [V1 04:50]\n• 产物是钻石 [V1 01:00] ✅")
+        return await base(plugin, event, prompt, system)
+
+    monkeypatch.setattr(rs, "llm", patched)
+    res = await rs.research(plugin, FakeEvent(), "光合作用的原理是什么")
+    body = res["report"].split("📺")[0]
+    # 这条说法的核查结论是“部分支持”：✅ 去掉，⚠️ 保留
+    assert "在叶绿体进行 [V1 00:30]（未核实）" in body and "在叶绿体进行 [V1 00:30] ⚠️" in body
+    assert "产物是葡萄糖和氧气 [V1 01:00] ✅" in body
+    assert "V9" not in body and "[V1 04:50]" not in body and body.count("[未核实的引用]") == 2
+    assert "产物是钻石 [V1 01:00]（未核实）" in body
+    extract = next(c for c in calls if "你在帮用户研究一个问题" in c)
+    assert "<transcript>" in extract and "<video_data>" in extract
+    assert all(sys == rs.DATA_SYSTEM for head, sys in systems if "用户想通过看" not in head)
+
+
+def test_plugin_guard_is_same_as_app():
+    import os
+
+    here = os.path.dirname(os.path.abspath(__file__))
+    app = os.path.join(here, "..", "apps", "bili_scholar", "bili_scholar", "guard.py")
+    plug = os.path.join(here, "..", "services", "answer_guard.py")
+    assert open(app, encoding="utf-8").read() == open(plug, encoding="utf-8").read()

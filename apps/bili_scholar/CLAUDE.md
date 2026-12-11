@@ -6,6 +6,9 @@
 
 - 测试：`python -m pytest -q`（全部离线：假 B站、假模型、真实 stdio 搜索 MCP 子进程）
 - 改流水线（`pipeline.py`）的提示词或逻辑后，必须用回放跑一次评测，对比改动前后的 `summary.json`，不能只看单个例子。
+- `bili_scholar/guard.py`（引用校验、验证标记校验、外部文本隔离、评审盲化）与插件的 `services/answer_guard.py` 必须逐字节一致，
+  改一处就复制到另一处（两边测试都会检查）。
+- 搜索 MCP 子进程默认不继承代理变量；需要代理时在 `mcp.json` 该服务器下写 `"inherit_env": ["HTTPS_PROXY"]`。
 - 不要在代码里写任何密钥；B站 cookie、模型密钥、搜索 MCP 密钥都走环境变量或 `mcp.json`（已在 .gitignore）。
 
 ## 审计流程（评估“回答是否准确”）

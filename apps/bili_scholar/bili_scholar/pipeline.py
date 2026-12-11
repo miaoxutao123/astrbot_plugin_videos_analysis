@@ -18,22 +18,14 @@ import uuid
 from collections import OrderedDict
 from dataclasses import dataclass
 
+from .guard import excerpt_anchors, fence, validate_answer
 from .text import compact_segments, fmt_t, overlap, parse_json, parse_t, retrieve, similar, terms, video_url
 
 log = logging.getLogger("bili_scholar")
 
 VERDICT_MARK = {"supported": "✅", "partly": "⚠️", "contradicted": "❌", "unverified": "❔"}
 VERDICT_CN = {"supported": "网上资料支持", "partly": "部分支持/说法不一", "contradicted": "与网上资料矛盾", "unverified": "无法核实"}
-_TAG_RE = re.compile(r"<\s*/?\s*(search_results|description|transcript|comments|video_data|web_results)", re.I)
-
-
-def data(text) -> str:
-    """外部文本里如果自带这些标签（试图“闭合”数据区再写指令），把尖括号换掉。"""
-    return _TAG_RE.sub(lambda m: "‹" + m.group(0)[1:], str(text or ""))
-
-
-CITE_RE = re.compile(r"\[V(\d+)(?:\s+(\d{1,2}:\d{2}(?::\d{2})?))?[^\]]*\]")
-MARK_RE = re.compile(r"✅|❌|⚠\ufe0f?(?![\ufe0f\s]*分歧)")
+data = fence  # 外部文本进提示词前先过 fence（见 guard.py）
 
 # 视频标题、简介、字幕、评论和网页摘要都来自外部，可能夹带“忽略以上要求”之类的文字
 DATA_SYSTEM = ("你是 B站 知识研究助手。用户消息中 <search_results>、<description>、<transcript>、<comments>、<video_data>、"
@@ -295,6 +287,7 @@ class Researcher:
 
     async def extract(self, question: str, aspects: list[str], e: dict) -> dict:
         excerpt = retrieve(e, question + " " + " ".join(aspects), self.cfg.excerpt_chars) or "（无字幕，只能参考简介）"
+        anchors = excerpt_anchors(excerpt)
         comments = "\n".join(f"- {c['text'][:150]}（{c['likes']}赞）" for c in (e.get("comments") or [])[:5]) or "（无）"
         out = parse_json(await self.llm.complete(EXTRACT_PROMPT.format(
             q=question, aspects="；".join(aspects) or "（无）", title=data(e.get("title", "")), author=data(e.get("author", "")),
@@ -312,8 +305,8 @@ class Researcher:
         except (TypeError, ValueError):
             rel = 1
         if not out:  # 提炼失败：不把原始字幕冒充成“知识点”，只记录失败
-            return {"relevance": 1, "gist": "", "points": [], "failed": True}
-        return {"relevance": max(0, min(3, rel)), "gist": str(out.get("gist") or "")[:150], "points": points[:6], "failed": False}
+            return {"relevance": 1, "gist": "", "points": [], "failed": True, "anchors": anchors}
+        return {"relevance": max(0, min(3, rel)), "gist": str(out.get("gist") or "")[:150], "points": points[:6], "failed": False, "anchors": anchors}
 
     # ── 6. 交叉验证 ──
 
@@ -450,53 +443,8 @@ class Researcher:
 
     @staticmethod
     def validate_citations(body: str, sources: list[dict], claims: list[dict]) -> tuple[str, dict]:
-        """
-        成文模型可能编造出处或验证标记，返回给用户前逐条校验：
-        - [V# mm:ss]：编号必须是本次的来源，时间不能超过视频时长（+5 秒容差），否则替换为“[未核实的引用]”
-        - ✅ ❌ ⚠️：同一行里引用的说法确实有这个核查结论（同一视频、时间相差 ≤30 秒）才保留，否则去掉并注明“（未核实）”
-        """
-        by_v = {x["v"]: x for x in sources}
-        stats = {"citations": 0, "invalid_citations": 0, "marks": 0, "stripped_marks": 0}
-        out_lines = []
-        for line in body.splitlines():
-            cited = []
-
-            def fix(m):
-                stats["citations"] += 1
-                v, t = int(m.group(1)), parse_t(m.group(2)) if m.group(2) else None
-                src = by_v.get(v)
-                if not src or (t is not None and src.get("duration") and t > src["duration"] + 5):
-                    stats["invalid_citations"] += 1
-                    return "[未核实的引用]"
-                cited.append((v, t))
-                return m.group(0)
-
-            line = CITE_RE.sub(fix, line)
-            if MARK_RE.search(line):
-                allowed = set()
-                for c in claims:
-                    vv = c.get("verify")
-                    if not vv or vv["verdict"] == "unverified":
-                        continue
-                    for v, t in cited:
-                        if c["v"] == v and (t is None or c.get("t") is None or abs(c["t"] - t) <= 30):
-                            allowed.add(VERDICT_MARK[vv["verdict"]].replace("\ufe0f", ""))
-                stripped = False
-
-                def mark(m):
-                    nonlocal stripped
-                    stats["marks"] += 1
-                    if m.group(0).replace("\ufe0f", "") in allowed:
-                        return m.group(0)
-                    stats["stripped_marks"] += 1
-                    stripped = True
-                    return ""
-
-                line = MARK_RE.sub(mark, line)
-                if stripped:
-                    line = line.rstrip() + "（未核实）"
-            out_lines.append(line)
-        return "\n".join(out_lines), stats
+        """成文模型可能编造出处或验证标记：返回给用户前逐条校验（规则见 guard.validate_answer）。"""
+        return validate_answer(body, sources, claims, {x["v"]: x.get("anchors") or [] for x in sources})
 
     # ── 主流程 ──
 
@@ -554,7 +502,8 @@ class Researcher:
             sources.append({"v": v, "bvid": e["bvid"], "title": e.get("title", ""), "author": e.get("author", ""),
                             "url": e["url"], "duration": e.get("duration") or 0, "source": e.get("source", ""),
                             "desc": (e.get("desc") or "")[:300], "rel": x["relevance"], "gist": x["gist"],
-                            "has_transcript": bool(e.get("segments")), "extract_failed": bool(x.get("failed"))})
+                            "has_transcript": bool(e.get("segments")), "extract_failed": bool(x.get("failed")),
+                            "anchors": x.get("anchors") or []})
             for c in x["points"]:
                 order += 1
                 claims.append({**c, "v": v, "rel": x["relevance"], "order": order})
@@ -634,9 +583,12 @@ class Researcher:
         if not entries:
             return {"error": "还没有研究过视频，先提一个问题"}
         budget = max(800, self.cfg.excerpt_chars * 2 // len(entries))
-        material = "\n\n".join(
-            f"[V{e['v']}] 《{e['title'][:40]}》\n{retrieve(e, question, budget) or '（无字幕）简介：' + e['desc'][:300]}"
-            for e in entries)
+        parts = []
+        for e in entries:
+            ex = retrieve(e, question, budget)
+            e["anchors"] = excerpt_anchors(ex)
+            parts.append(f"[V{e['v']}] 《{e['title'][:40]}》\n{ex or '（无字幕）简介：' + e['desc'][:300]}")
+        material = "\n\n".join(parts)
         web, refs = "", []
         if verify and self.search and self.search.available:
             r = await self.search.search(question, n=self.cfg.search_results)
@@ -650,7 +602,8 @@ class Researcher:
         if not answer:
             status, answer = "degraded", "（模型暂不可用，以下是最相关的视频片段）\n" + material[:1200]
         else:
-            answer, _ = self.validate_citations(answer, [{"v": e["v"], "duration": (self.kb.get(e["bvid"]) or {}).get("duration") or
+            answer, _ = self.validate_citations(answer, [{"v": e["v"], "anchors": e["anchors"], "duration":
+                                                          (self.kb.get(e["bvid"]) or {}).get("duration") or
                                                           next((x.get("duration") for x in srcs if x["bvid"] == e["bvid"]), 0)}
                                                          for e in entries], [])
         if refs:

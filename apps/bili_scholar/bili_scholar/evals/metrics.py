@@ -4,6 +4,8 @@ import math
 import random
 import re
 
+from ..guard import blind
+
 CITE = re.compile(r"\[V(\d+)(?:\s+(\d{1,2}:\d{2}(?::\d{2})?))?[^\]]*\]")
 
 
@@ -30,15 +32,9 @@ def citation_validity(answer: str, sources: list[dict]) -> dict:
     return {"citations": len(cites), "valid_rate": valid / len(cites), "timestamped": sum(1 for _, t in cites if t is not None)}
 
 
-MARKS = re.compile(r"[✅❌❔⚠️\ufe0f📺🔍💡📌👉•·]")
-
-
 def normalize_answer(answer: str) -> str:
-    """评审前去掉引用、验证标记和 emoji，避免评审因为“看起来核查过”而给高分。"""
-    text = CITE.sub("", answer or "")
-    text = re.sub(r"\[未核实的引用\]|（未核实）", "", text)
-    text = MARKS.sub("", text)
-    return re.sub(r"[ \t]+", " ", text).strip()
+    """评审前的盲化：去掉引用、验证标记、emoji 和各组特有的栏目（见 guard.blind）。"""
+    return blind(answer)
 
 
 def uncited_share(answer: str) -> float | None:
@@ -80,6 +76,10 @@ def deterministic(result: dict) -> dict:
         "citation_density": (cv["citations"] / bullets) if bullets else None,
         "uncited_share": uncited_share(answer) if result.get("sources") else None,
         "invalid_citations_fixed": tr.get("invalid_citations", 0),
+        "unanchored_citations": tr.get("unanchored_citations", 0),
+        # 主指标：成文模型写出的引用里有多少被校验拦下（校验后的有效率天然接近 100%，只作参考）
+        "blocked_citation_rate": (tr.get("invalid_citations", 0) / tr["citations"]) if tr.get("citations") else None,
+        "blocked_mark_rate": (tr.get("stripped_marks", 0) / tr["marks"]) if tr.get("marks") else None,
         "stripped_marks": tr.get("stripped_marks", 0),
         "search_failed": tr.get("search_failed", 0),
         "llm_failures": tr.get("llm_failures", 0),

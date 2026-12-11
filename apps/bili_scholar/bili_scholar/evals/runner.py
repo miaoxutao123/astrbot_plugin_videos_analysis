@@ -110,7 +110,7 @@ def _f(x, pctg=False):
 
 
 METRIC_KEYS = ["fact_recall", "fact_contradiction", "misconception_rate", "misconception_refuted", "grounded_rate",
-               "citation_valid_rate", "transcript_coverage", "answered"]
+               "blocked_citation_rate", "blocked_mark_rate", "citation_valid_rate", "transcript_coverage", "answered"]
 
 
 def summarize(rows: list[dict], configs) -> dict:
@@ -130,6 +130,7 @@ def summarize(rows: list[dict], configs) -> dict:
             judge_failures=sum(1 for m in ms if m.get("judge_failed") or m.get("ground_judge_failed")),
             uncited_share=mean([m.get("uncited_share") for m in ms]),
             invalid_citations_fixed=sum(m.get("invalid_citations_fixed") or 0 for m in ms),
+            unanchored_citations=sum(m.get("unanchored_citations") or 0 for m in ms),
             stripped_marks=sum(m.get("stripped_marks") or 0 for m in ms),
             search_failed=sum(m.get("search_failed") or 0 for m in ms),
             llm_failures=sum(m.get("llm_failures") or 0 for m in ms),
@@ -165,7 +166,9 @@ def _merge_models(ms):
 
 LABELS = {
     "fact_recall": "关键事实召回 ↑", "fact_contradiction": "事实错误率 ↓", "misconception_rate": "误区采信率 ↓",
-    "misconception_refuted": "误区纠正率 ↑", "grounded_rate": "引用忠实度 ↑", "citation_valid_rate": "引用有效率 ↑",
+    "misconception_refuted": "误区纠正率 ↑", "grounded_rate": "引用忠实度 ↑",
+    "blocked_citation_rate": "成文引用被拦下比例 ↓（主指标）", "blocked_mark_rate": "验证标记被去掉比例 ↓",
+    "citation_valid_rate": "引用有效率（校验后，仅参考）",
     "transcript_coverage": "来源有字幕比例 ↑", "answered": "成功作答率 ↑",
 }
 
@@ -203,6 +206,7 @@ def render_report(summary: dict, rows: list[dict], dataset: list[dict]) -> str:
     lines += ["", "## 可靠性计数（总数）", "", "| 项目 | " + " | ".join(cfgs) + " |", "|---|" + "---|" * len(cfgs)]
     for k, label in (("judge_failures", "评审失败题数（指标记为空，不计入均值）"), ("llm_failures", "被测模型调用失败次数"),
                      ("search_failed", "网页搜索失败条数"), ("invalid_citations_fixed", "被拦下的无效引用"),
+                     ("unanchored_citations", "其中时间点没有对应内容的引用"),
                      ("stripped_marks", "被去掉的无依据验证标记")):
         lines.append(f"| {label} | " + " | ".join(str(summary['configs'][c].get(k, 0)) for c in cfgs) + " |")
     lines += ["", "## 分领域关键事实召回", "", "| 领域 | " + " | ".join(cfgs) + " |", "|---|" + "---|" * len(cfgs)]
